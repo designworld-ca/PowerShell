@@ -9,5 +9,5 @@ $ErrorActionPreference='Stop'
 foreach ($file in Get-ChildItem -LiteralPath $InputFolder -Filter '*.json' -File) {
     $dest = Join-Path $OutputFolder ($file.BaseName + '.csv')
     if (!$Apply) { Write-Output "Would create $dest"; continue }
-    Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json | Select -Expand itemarray |Select id, textEnglish, textFrench,textAbbreviationEnglish, textAbbreviationFrench | Export-Csv -LiteralPath $dest -NoClobber -NoTypeInformation -Encoding UTF8
+    Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json | Select-Object -ExpandProperty itemarray | Select-Object -Property id, textEnglish, textFrench,textAbbreviationEnglish, textAbbreviationFrench | Export-Csv -LiteralPath $dest -NoClobber -NoTypeInformation -Encoding UTF8
 }
