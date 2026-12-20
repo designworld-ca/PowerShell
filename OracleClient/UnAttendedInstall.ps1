@@ -1,82 +1,29 @@
-Write-Output 'This script installs the 32 and 64 bit Oracle 12.2 clients'
-Write-Output "Set up logging to UnattendedInstall.log"
-$Logfile = $MyInvocation.MyCommand.Path -replace '\.ps1$', '.log'
-Start-Transcript -Path $Logfile -Append
-$lang=get-WinSystemLocale
-Write-Output "System local is $($lang)"
-if($lang.Name -notin "en-CA", "en-US" )
-{
-  throw "Can only be installed on Windows with the locale set to English"
+# 2026-12-20 v2 — Preflight both Oracle clients and configuration files. Preview by default.
+# Elevated Windows PowerShell. Example: .\UnAttendedInstall.ps1 -Media D:\Install [-Apply] [-Restart]
+# Use trusted local Oracle media and reviewed registry files. No automatic restart without both switches.
+param([Parameter(Mandatory)][string]$Media,[switch]$Apply,[switch]$Restart)
+$ErrorActionPreference='Stop'
+if ((Get-WinSystemLocale).Name -notin 'en-CA','en-US') { throw 'English system locale required.' }
+$paths=@('win32_12201_client\client32\setup.exe','OracleClient\Software\win32_12201_client\client32\response\client32.rsp',
+         'winx64_12201_client\client\setup.exe','winx64_12201_client\client\response\client64.rsp',
+         'TNS_ADMIN\tnsnames.ora','TNS_ADMIN\sqlnet.ora','OracleClient\Registry\64BITORAENV.reg',
+         'Registry\32BITORAENV.reg','Registry\ENVVARIABLE.reg')
+$files = foreach ($relative in $paths) {
+    $item = Get-Item -LiteralPath (Join-Path $Media $relative)
+    if ($item.PSIsContainer) { throw "Expected file: $relative" }
+    $item.FullName
 }
-
-# The command to pass to cmd.exe /c
-$var = '<filepath>\win32_12201_client\client32\setup.exe -ignoreSysPrereqs -showProgress -silent -nowait -responseFile "<filepath>\OracleClient\Software\win32_12201_client\client32\response\client32.rsp"'
-
-Write-Output 'Start the 32 bit process process asynchronously, in a new window'
-# as the current user with elevation (administrative rights).
-# Note the need to pass the arguments to cmd.exe as an *array* and that Oracle returns 259 as success
-$P = Start-Process -Verb RunAs cmd.exe -Args '/c', $var -PassThru -Wait
-if($p.ExitCode -notin "0", "259" )
-{
-    throw "32 Bit Client Installation process returned error code: $($p.ExitCode)"
+if (!$Apply) { $files; Write-Output "Preview: install both clients, copy TNS files and import registry files. Restart: $Restart"; return }
+for ($i=0; $i -le 2; $i+=2) {
+    $arguments = '-silent -waitforcompletion -responseFile "{0}"' -f $files[($i+1)]
+    $proc = Start-Process -FilePath $files[$i] -ArgumentList $arguments -PassThru -Wait
+    if ($proc.ExitCode -ne 0) { throw "Installer status $($proc.ExitCode). Check Oracle logs before continuing." }
 }
-Write-Output 'Finished the 32 bit install, Logs at C:\Program Files (x86)\Oracle\Inventory\logs'
-
-# The command to pass to cmd.exe /c
-$var2 = '<filepath>\winx64_12201_client\client\setup.exe -ignoreSysPrereqs -showProgress -silent -nowait -responseFile "<filepath>\winx64_12201_client\client\response\client64.rsp"'
-
-Write-Output 'Start the 64 bit process process asynchronously, in a new window'
-# as the current user with elevation (administrative rights).
-# Note the need to pass the arguments to cmd.exe as an *array*.
-$P = Start-Process -Verb RunAs cmd.exe -Args '/c', $var2 -PassThru -Wait
-if($p.ExitCode -notin "0", "259" )
-{
-  throw "64 Bit Client Installation process returned error code: $($p.ExitCode)"
+$tns='C:\TNSMaster'
+New-Item -Path $tns -ItemType Directory -Force | Out-Null
+Copy-Item -LiteralPath $files[4],$files[5] -Destination $tns -Force
+foreach ($entry in $files[6..8]) {
+    & reg.exe import $entry
+    if ($LASTEXITCODE -ne 0) { throw "Registry import failed: $entry" }
 }
-Write-Output 'Finished the 64 bit client install. Logs at C:\Program Files\Oracle\Inventory\logs'
-
-
-$path = "C:\TNSMaster"
-If(!(test-path $path))
-{
-      New-Item -ItemType Directory -Force -Path $path
-}
-Copy-Item -Path "<filepath>\TNS_ADMIN\tnsnames.ora" -Destination "C:\TNSMaster\tnsnames.ora" -Force;
-Copy-Item -Path "<filepath>\TNS_ADMIN\sqlnet.ora" -Destination "C:\TNSMaster\sqlnet.ora" -Force;
-Write-Output 'Copied the tnsnames and sqlnet.ora to C:\TNSMaster'
-
-Write-Output 'Setting Oracle environment registry keys'
-$Var='regedit /s "<filepath>\OracleClient\Registry\64BITORAENV.reg"'
-$P = Start-Process -Verb RunAs cmd.exe -Args '/c', $var -PassThru -Wait
-if($p.ExitCode -notin "0" )
-{
-    throw "Adding 64 bit entries to registry returned error code: $($p.ExitCode)"
-}
-$Var='regedit /s "<filepath>\Registry\32BITORAENV.reg"'
-$P = Start-Process -Verb RunAs cmd.exe -Args '/c', $var -PassThru -Wait
-if($p.ExitCode -notin "0" )
-{
-    throw "Adding 32 bit entries to registry returned error code: $($p.ExitCode)"
-}
-$Var='regedit /s "<filepath>\Registry\ENVVARIABLE.reg"'
-$P = Start-Process -Verb RunAs cmd.exe -Args '/c', $var -PassThru -Wait
-if($p.ExitCode -notin "0" )
-{
-    throw "Adding TNS_ADMIN environment entry to registry returned error code: $($p.ExitCode)"
-}
-Write-Output 'Finished setting Oracle environment registry keys'
-Write-Output 'Rebooting machine'
-Stop-Transcript
-# wait a bit to let all processes finish
-Start-Sleep -Seconds 3
-Restart-Computer -Force
-exit
-
-
-
-
-
-
-
-
-
+if ($Restart) { Restart-Computer }
